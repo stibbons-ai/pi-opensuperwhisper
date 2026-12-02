@@ -21,12 +21,19 @@ afterEach(async () => {
   for (const app of apps.splice(0)) app.cleanup();
 });
 
-function setup(behavior: HookBehavior = { kind: "silent" }, { platform = "darwin" as NodeJS.Platform, hardKillMs = 10_000 } = {}) {
+function setup(
+  behavior: HookBehavior = { kind: "silent" },
+  {
+    platform = "darwin" as NodeJS.Platform,
+    hardKillMs = 10_000,
+    crewOwnsAttention = async () => false,
+  }: { platform?: NodeJS.Platform; hardKillMs?: number; crewOwnsAttention?: () => Promise<boolean> } = {},
+) {
   const app = new FakeApp(behavior);
   const host = new FakeHost();
   apps.push(app);
   hosts.push(host);
-  createExtension({ agentsDir: app.agentsDir, platform, hardKillMs })(host.api);
+  createExtension({ agentsDir: app.agentsDir, platform, hardKillMs, crewOwnsAttention })(host.api);
   return { app, host };
 }
 
@@ -437,5 +444,37 @@ describe("cancellation", () => {
     await host.emit("agent_start", {}, piCtx([]));
     expect(host.sent.map((call) => call.content)).toEqual(["Go on."]);
     expect(app.runs()).toHaveLength(1);
+  });
+});
+
+describe("crew-dispatch owns attention", () => {
+  const runMessages = [user("Report?"), assistant("Task done; report written.")];
+
+  test("a marked omp session's turn end opens no panel", async () => {
+    const { app, host } = setup({ kind: "reply", text: "x" }, { crewOwnsAttention: async () => true });
+    await host.emit("agent_end", { messages: runMessages }, ompCtx());
+    await expectNoSpawn(app, host);
+  });
+
+  test("a marked pi session's settle opens no panel", async () => {
+    const { app, host } = setup({ kind: "reply", text: "x" }, { crewOwnsAttention: async () => true });
+    await settle(host);
+    await expectNoSpawn(app, host);
+  });
+
+  test("the same turn end in an unmanaged session opens the Stop panel", async () => {
+    const { app, host } = setup();
+    await host.emit("agent_end", { messages: runMessages }, ompCtx());
+    const [run] = await app.waitForRuns(1);
+    expect(run?.argv).toEqual(["agent-hook", "stop"]);
+  });
+
+  test("input that lands while ownership is still being looked up wins: no panel", async () => {
+    const lookup = Promise.withResolvers<boolean>();
+    const { app, host } = setup({ kind: "reply", text: "x" }, { crewOwnsAttention: () => lookup.promise });
+    await settle(host);
+    await host.emit("input", { source: "interactive", text: "hi" }, piCtx([]));
+    lookup.resolve(false);
+    await expectNoSpawn(app, host);
   });
 });

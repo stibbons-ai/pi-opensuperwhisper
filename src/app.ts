@@ -1,5 +1,9 @@
 import { accessSync, constants, readFileSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
+
+/** OpenSuperWhisper's agent registry directory (holds `app.pid` and `app.executable`). */
+export const AGENTS_DIR = join(homedir(), "Library", "Application Support", "fr.my-monkey.opensuperwhisper", "agents");
 
 /**
  * Finds the running OpenSuperWhisper app through its agent registry (`app.pid`, `app.executable`).
