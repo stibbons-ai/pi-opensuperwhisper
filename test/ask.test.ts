@@ -23,12 +23,19 @@ afterEach(async () => {
   for (const app of apps.splice(0)) app.cleanup();
 });
 
-function setup(behavior: HookBehavior = { kind: "silent" }, { platform = "darwin" as NodeJS.Platform, hardKillMs = 10_000 } = {}) {
+function setup(
+  behavior: HookBehavior = { kind: "silent" },
+  {
+    platform = "darwin" as NodeJS.Platform,
+    hardKillMs = 10_000,
+    crewOwnsAttention = async () => false,
+  }: { platform?: NodeJS.Platform; hardKillMs?: number; crewOwnsAttention?: () => Promise<boolean> } = {},
+) {
   const app = new FakeApp(behavior);
   const host = new FakeHost();
   apps.push(app);
   hosts.push(host);
-  createExtension({ agentsDir: app.agentsDir, platform, hardKillMs })(host.api);
+  createExtension({ agentsDir: app.agentsDir, platform, hardKillMs, crewOwnsAttention })(host.api);
   return { app, host };
 }
 
@@ -308,6 +315,43 @@ describe("guards fail open to the plain native ask", () => {
 
     await expect(callAsk(ask, { questions: [database] }, { ctx: ompCtx() })).rejects.toThrow("no native `ask`");
 
+    await Bun.sleep(NO_SPAWN_GRACE_MS);
+    expect(app.runs()).toEqual([]);
+  });
+
+  /** An `ask` call whose ownership lookup the test settles; the panel would answer at once. */
+  async function askDuringLookup(signal?: AbortSignal) {
+    const lookup = Promise.withResolvers<boolean>();
+    const { app, host } = setup({ kind: "answer", answers: { "Which database?": "SQLite" } }, { crewOwnsAttention: () => lookup.promise });
+    const ask = await registeredAsk(host);
+    const native = new FakeNativeAsk();
+    const call = callAsk(ask, { questions: [database] }, { native, signal });
+    await native.waitForCalls(1);
+    return { app, native, call, lookup };
+  }
+
+  test("a native answer while ownership is still being looked up returns at once", async () => {
+    const { native, call } = await askDuringLookup();
+    native.resolve(nativeResult);
+    expect(await call).toBe(nativeResult);
+  });
+
+  test("in a session crew-dispatch owns attention for, only native answers", async () => {
+    const { app, native, call, lookup } = await askDuringLookup();
+    lookup.resolve(true);
+    native.resolve(nativeResult);
+    expect(await call).toBe(nativeResult);
+    await Bun.sleep(NO_SPAWN_GRACE_MS);
+    expect(app.runs()).toEqual([]);
+  });
+
+  test("a call cancelled while ownership is being looked up ends at once and opens no panel", async () => {
+    const cancel = new AbortController();
+    const { app, native, call, lookup } = await askDuringLookup(cancel.signal);
+    cancel.abort();
+    await expect(call).rejects.toBeInstanceOf(ToolAbortError);
+    lookup.resolve(false);
+    expect(native.calls).toHaveLength(1);
     await Bun.sleep(NO_SPAWN_GRACE_MS);
     expect(app.runs()).toEqual([]);
   });

@@ -1,5 +1,3 @@
-import { homedir } from "node:os";
-import { join } from "node:path";
 import type {
   AgentEndEvent,
   AgentToolResult,
@@ -8,7 +6,8 @@ import type {
   ToolDefinition,
   ToolInfo,
 } from "@earendil-works/pi-coding-agent";
-import { locateApp } from "./app.ts";
+import { attentionOwner } from "./attention.ts";
+import { AGENTS_DIR, locateApp } from "./app.ts";
 import { type HookProcess, runHook, type StopRequest } from "./hook.ts";
 import { type AssistantMessageLike, extractText, parseReply } from "./message.ts";
 import { type AskInput, parseQuestionAnswers, sanitizeAskInput, toQuestionRequest } from "./question.ts";
@@ -19,12 +18,15 @@ export interface ExtensionOptions {
   platform: NodeJS.Platform;
   /** Safety net: kill a hook that outlives the app's own wait (30–590 s). */
   hardKillMs: number;
+  /** Whether crew-dispatch owns attention for this session; then it never opens a panel itself. */
+  crewOwnsAttention: () => Promise<boolean>;
 }
 
 const DEFAULT_OPTIONS: ExtensionOptions = {
-  agentsDir: join(homedir(), "Library", "Application Support", "fr.my-monkey.opensuperwhisper", "agents"),
+  agentsDir: AGENTS_DIR,
   platform: process.platform,
   hardKillMs: 600_000,
+  crewOwnsAttention: attentionOwner(),
 };
 
 export function createExtension(overrides: Partial<ExtensionOptions> = {}): (pi: ExtensionAPI) => void {
@@ -57,15 +59,16 @@ export function createExtension(overrides: Partial<ExtensionOptions> = {}): (pi:
     }
 
     /** Opens the panel for a settled run, unless a guard says the user shouldn't be asked. */
-    function requestReply(ctx: ExtensionContext, message: AssistantMessageLike | undefined, sessionId: string): void {
+    async function requestReply(ctx: ExtensionContext, message: AssistantMessageLike | undefined, sessionId: string): Promise<void> {
       cancelPending();
       if (!canShowPanel(ctx)) return;
       if (!message || message.stopReason === "aborted" || message.stopReason === "error") return;
       const text = extractText(message);
       if (!text) return;
+      const request = generation;
+      if ((await options.crewOwnsAttention()) || request !== generation) return;
       const executable = locateApp(options.agentsDir);
       if (!executable) return;
-      const request = generation;
       const stopRequest: StopRequest = {
         hook_event_name: "Stop",
         session_id: sessionId,
@@ -107,7 +110,7 @@ export function createExtension(overrides: Partial<ExtensionOptions> = {}): (pi:
     pi.on("agent_settled", (event, ctx) => {
       if (isOmp(ctx) || event.aborted) return;
       const messages = ctx.sessionManager.getBranch().flatMap((entry) => (entry.type === "message" ? [entry.message] : []));
-      requestReply(ctx, lastAssistant(messages), ctx.sessionManager.getHeader()?.id ?? "");
+      void requestReply(ctx, lastAssistant(messages), ctx.sessionManager.getHeader()?.id ?? "");
     });
 
     // omp: has no settled event for extensions, so treat a terminal agent_end as settled once
@@ -120,7 +123,7 @@ export function createExtension(overrides: Partial<ExtensionOptions> = {}): (pi:
       setTimeout(resolve, 0);
       await promise;
       if (!ctx.isIdle() || ctx.hasPendingMessages()) return;
-      requestReply(ctx, lastAssistant(messages), ctx.sessionManager.getSessionId());
+      void requestReply(ctx, lastAssistant(messages), ctx.sessionManager.getSessionId());
     });
 
     // omp: shadow the built-in `ask` and race its native dialog against the panel; the first
@@ -165,6 +168,10 @@ export function createExtension(overrides: Partial<ExtensionOptions> = {}): (pi:
       const native = ctx.invokeTool(params, {
         signal: signal ? AbortSignal.any([signal, abortNativeDialog.signal]) : abortNativeDialog.signal,
       });
+      // Native is already up: the ownership lookup (an `hc get` in Herdr) only decides the panel,
+      // and a native answer or cancellation before it ends the call at once.
+      const nativeSettled = native.then(() => true, () => true);
+      if ((await Promise.race([options.crewOwnsAttention(), nativeSettled])) || signal?.aborted) return native;
       const hook = runHook(executable, "question", request);
       askHooks.add(hook);
       const kill = () => hook.kill();
