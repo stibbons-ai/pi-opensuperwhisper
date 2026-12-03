@@ -57,6 +57,7 @@ Source: [my-monkeys/OpenSuperWhisper](https://github.com/my-monkeys/OpenSuperWhi
 - interactive TUI mode: `ctx.mode === "tui"` (`ctx.hasUI` is not enough, because rpc mode also has UI)
 - the run was not aborted by the user (Esc / Ctrl+C) and didn't end in an error: pi's `event.aborted`, and the last assistant message's `stopReason` is not `"aborted"` or `"error"`
 - the last assistant message has non-empty text (its text blocks only, without thinking, tool calls and images)
+- crew-dispatch doesn't own attention for this session: `PI_OSW_ATTENTION_ONLY=1` is unset, and inside Herdr (`HC_TERMINAL_ID`) neither this terminal nor an ancestor (`parent`, else the `crew.lead` label, read with `hc get --json`) carries `dispatch.whisper=attention`. A failed lookup counts as not owned; a confirmed owner is cached for the session.
 
 **Locate the app.** Read `app.pid` and `app.executable` from the directory above.
 - Check that the pid is a positive integer and alive with `process.kill(pid, 0)`; treat `EPERM` as alive.
@@ -108,7 +109,7 @@ oh-my-pi has a built-in `ask` tool (a structured option picker); pi core has non
 
 **Registration.** On `session_start`, on oh-my-pi only, when `pi.getAllTools()` lists `ask` with `sourceInfo.source === "builtin"`; once per extension instance. The definition reuses the built-in's `description` and `parameters`, so the model sees the same tool, and copies its traits (`tools/ask.ts`): `label: "Ask"`, `approval: "read"`, `strict: true`, `loadMode: "discoverable"` and `concurrency: "exclusive"` (the dialog is one shared UI surface).
 
-**Guards.** The panel joins only on macOS, in TUI mode, in the main agent (`ctx.agent.kind === "main"`), with the app alive, when the call isn't already cancelled (its signal aborted), and when the call's question texts are distinct: the app keys answers by question text. Otherwise `ask` is a plain `ctx.invokeTool(params)`, exactly the native behavior. Without `ctx.invokeTool` (no native `ask` to delegate to) the call fails with an error.
+**Guards.** The panel joins only on macOS, in TUI mode, in the main agent (`ctx.agent.kind === "main"`), with the app alive, when the call isn't already cancelled (its signal aborted), when crew-dispatch doesn't own attention (same check as the Stop guard), and when the call's question texts are distinct: the app keys answers by question text. Otherwise `ask` is a plain `ctx.invokeTool(params)`, exactly the native behavior. Without `ctx.invokeTool` (no native `ask` to delegate to) the call fails with an error.
 
 **Request.** `questions[{id, question, header?, options[{label, description?, preview?}], multi?, recommended?}]` maps to the stdin of `agent-hook question`, with `CLAUDE_PROJECT_DIR` set as for the Stop hook. Like native `ask` (`sanitizeAskParams` in `tools/ask.ts`), the extension first replaces the `\r` runs models sometimes inject, so the panel shows, and its answer matches, the text native would; native itself gets the call unchanged:
 
@@ -120,7 +121,7 @@ oh-my-pi has a built-in `ask` tool (a structured option picker); pi core has non
 
 **Race: the first answer wins.** Per call:
 
-1. Start the native `ask` with a signal combining the outer one and the extension's own, and spawn `agent-hook question`.
+1. Start the native `ask` with a signal combining the outer one and the extension's own. Then check ownership, raced against native settling: spawn `agent-hook question` only when crew-dispatch doesn't own attention, native hasn't settled and the outer signal hasn't aborted; otherwise the native result stands alone.
 2. Native settles first (answer, error or cancel) → kill the hook; the native result or error stands unchanged.
 3. The panel answers first → abort the native dialog, swallow its `ToolAbortError`, return the mapped result.
 4. The panel closes without an answer → keep waiting for the native dialog.
@@ -181,9 +182,12 @@ No build step: the package ships TypeScript source, and both manifest keys point
 ```
 pi-opensuperwhisper/
 ├── package.json        # "pi": { "extensions": ["./src/index.ts"] }, "omp": { "extensions": ["./src/index.ts"] }
+├── bin/
+│   └── osw-notice.ts   # crew-dispatch's read-only "Needs you" notice through agent-hook question
 ├── src/
 │   ├── index.ts        # extension factory: event wiring, host detection, guards, pending request, cancellation, `ask` shadow
 │   ├── app.ts          # locate app (pid/executable), liveness check
+│   ├── attention.ts    # whether crew-dispatch owns attention (env marker, Herdr label ancestry)
 │   ├── hook.ts         # spawn agent-hook stop/question, write stdin, collect stdout, kill handle
 │   ├── message.ts      # extract assistant text, parse the reply and strip its prefix
 │   └── question.ts     # map ask calls to agent-hook question requests and panel answers to ask results
