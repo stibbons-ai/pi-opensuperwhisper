@@ -8,7 +8,7 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { attentionOwner } from "./attention.ts";
 import { AGENTS_DIR, locateApp } from "./app.ts";
-import { type HookProcess, runHook, type StopRequest } from "./hook.ts";
+import { HARD_KILL_MS, type HookProcess, runHook, type StopRequest } from "./hook.ts";
 import { type AssistantMessageLike, extractText, parseReply } from "./message.ts";
 import { type AskInput, parseQuestionAnswers, sanitizeAskInput, toQuestionRequest } from "./question.ts";
 
@@ -25,7 +25,7 @@ export interface ExtensionOptions {
 const DEFAULT_OPTIONS: ExtensionOptions = {
   agentsDir: AGENTS_DIR,
   platform: process.platform,
-  hardKillMs: 600_000,
+  hardKillMs: HARD_KILL_MS,
   crewOwnsAttention: attentionOwner(),
 };
 
@@ -110,7 +110,8 @@ export function createExtension(overrides: Partial<ExtensionOptions> = {}): (pi:
     pi.on("agent_settled", (event, ctx) => {
       if (isOmp(ctx) || event.aborted) return;
       const messages = ctx.sessionManager.getBranch().flatMap((entry) => (entry.type === "message" ? [entry.message] : []));
-      void requestReply(ctx, lastAssistant(messages), ctx.sessionManager.getHeader()?.id ?? "");
+      // Fail open: a rejection here would be unhandled, which can crash a Node host.
+      requestReply(ctx, lastAssistant(messages), ctx.sessionManager.getHeader()?.id ?? "").catch(() => {});
     });
 
     // omp: has no settled event for extensions, so treat a terminal agent_end as settled once
@@ -123,7 +124,7 @@ export function createExtension(overrides: Partial<ExtensionOptions> = {}): (pi:
       setTimeout(resolve, 0);
       await promise;
       if (!ctx.isIdle() || ctx.hasPendingMessages()) return;
-      void requestReply(ctx, lastAssistant(messages), ctx.sessionManager.getSessionId());
+      requestReply(ctx, lastAssistant(messages), ctx.sessionManager.getSessionId()).catch(() => {});
     });
 
     // omp: shadow the built-in `ask` and race its native dialog against the panel; the first

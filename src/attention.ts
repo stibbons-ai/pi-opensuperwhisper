@@ -21,7 +21,8 @@ export function attentionOwner(env: NodeJS.ProcessEnv = process.env, get: HcGet 
     if (owned) return true;
     const self = env.HC_TERMINAL_ID;
     if (!self) return false;
-    owned = await markedAncestry(self, get).catch(() => false);
+    // Ask and Stop lookups can overlap: a failed one must not overwrite a confirmed owner.
+    if (await markedAncestry(self, get).catch(() => false)) owned = true;
     return owned;
   };
 }

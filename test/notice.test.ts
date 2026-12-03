@@ -55,6 +55,14 @@ describe("osw-notice", () => {
     expect(notice(homeFor(), "x").exitCode).toBe(1);
   });
 
+  test("exits 1 with a reason when the hook fails", () => {
+    const app = new FakeApp({ kind: "fail" });
+    cleanups.push(() => app.cleanup());
+    const result = Bun.spawnSync(["bun", HELPER, "/work/repo", "id", "x"], { env: { ...process.env, HOME: homeFor(app) }, stderr: "pipe" });
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr.toString()).toContain("osw-notice: agent-hook question failed");
+  });
+
   test("cancelling it ends a hook that ignores SIGTERM too", async () => {
     const app = new FakeApp();
     cleanups.push(() => app.cleanup());

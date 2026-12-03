@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { attentionOwner, type HcTerminal } from "../src/attention.ts";
 
 const MARK = { "dispatch.whisper": "attention" };
@@ -71,5 +74,40 @@ describe("attentionOwner", () => {
     await owns();
     await owns();
     expect(lookups).toEqual(["t2"]);
+  });
+
+  test("the real lookup reads `hc get --json` and treats exit 3 as not found", async () => {
+    const bin = mkdtempSync(join(tmpdir(), "pi-osw-hc-"));
+    writeFileSync(
+      join(bin, "hc"),
+      `#!/bin/sh\ncase "$2" in\n  t5) echo '{"parent":"t2","labels":{}}' ;;\n  t2) echo '{"parent":null,"labels":{"dispatch.whisper":"attention"}}' ;;\n  *) exit 3 ;;\nesac\n`,
+      { mode: 0o755 },
+    );
+    const path = process.env.PATH;
+    process.env.PATH = `${bin}:${path}`;
+    try {
+      expect(await attentionOwner({ HC_TERMINAL_ID: "t5" })()).toBe(true);
+      expect(await attentionOwner({ HC_TERMINAL_ID: "t9" })()).toBe(false);
+    } finally {
+      process.env.PATH = path;
+      rmSync(bin, { recursive: true, force: true });
+    }
+  });
+
+  test("a failed lookup never overwrites a confirmed owner", async () => {
+    const { promise: gate, resolve: release } = Promise.withResolvers<void>();
+    let calls = 0;
+    const owns = attentionOwner({ HC_TERMINAL_ID: "t2" }, async () => {
+      if (++calls > 1) return { labels: MARK };
+      await gate;
+      throw new Error("hc timed out");
+    });
+    // Overlapping lookups: the failing one settles after the confirming one.
+    const failing = owns();
+    expect(await owns()).toBe(true);
+    release();
+    await failing;
+    expect(await owns()).toBe(true);
+    expect(calls).toBe(2);
   });
 });
