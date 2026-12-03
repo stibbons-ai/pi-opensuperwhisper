@@ -16,11 +16,14 @@ export interface StopRequest {
   stop_hook_active: false;
 }
 
+/** Safety net: a hook that outlives the app's own wait (30–590 s) gets killed. */
+export const HARD_KILL_MS = 600_000;
+
 export interface HookProcess {
   /** Resolves with the hook's stdout when it exits 0, or nothing on any failure. */
   readonly stdout: Promise<string | undefined>;
-  /** Stops the hook (SIGTERM). Safe to call after it has exited. */
-  kill(): void;
+  /** Stops the hook (SIGTERM by default). Safe to call after it has exited. */
+  kill(signal?: NodeJS.Signals): void;
 }
 
 /**
@@ -45,8 +48,8 @@ export function runHook<E extends keyof HookRequests>(executable: string, event:
   child.stdin.end(JSON.stringify(request));
   return {
     stdout: promise,
-    kill: () => {
-      child.kill("SIGTERM");
+    kill: (signal = "SIGTERM") => {
+      child.kill(signal);
     },
   };
 }

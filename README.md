@@ -20,6 +20,8 @@ omp plugin install @stibbons/pi-opensuperwhisper
 
 There's nothing to configure. Turn the panel on or off in OpenSuperWhisper's own settings.
 
+**Crew Dispatch sessions.** A session started with `PI_OSW_ATTENTION_ONLY=1`, or a Herdr terminal whose own or ancestor terminal carries the label `dispatch.whisper=attention`, opens no panel itself: neither the Stop panel nor the `ask` panel. The dispatcher that set the marker decides when you are needed and shows its own notice with `bun <package>/bin/osw-notice.ts <cwd> <notice-id> <text>` (needs [Bun](https://bun.sh)), a read-only question whose only option is "Dismiss notice".
+
 ## Requirements
 
 - macOS with OpenSuperWhisper running. On any other platform the extension does nothing.
