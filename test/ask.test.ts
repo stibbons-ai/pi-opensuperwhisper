@@ -339,10 +339,11 @@ describe("guards fail open to the plain native ask", () => {
   test("in a session crew-dispatch owns attention for, only native answers", async () => {
     const { app, native, call, lookup } = await askDuringLookup();
     lookup.resolve(true);
-    native.resolve(nativeResult);
-    expect(await call).toBe(nativeResult);
+    // Native still pending: only the ownership answer can keep the panel closed.
     await Bun.sleep(NO_SPAWN_GRACE_MS);
     expect(app.runs()).toEqual([]);
+    native.resolve(nativeResult);
+    expect(await call).toBe(nativeResult);
   });
 
   test("a call cancelled while ownership is being looked up ends at once and opens no panel", async () => {

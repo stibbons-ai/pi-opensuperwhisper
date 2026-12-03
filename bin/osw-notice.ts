@@ -6,6 +6,7 @@
 // was cancelled or timed out; 2 on bad usage. Failures print a one-line reason on stderr.
 import { AGENTS_DIR, locateApp } from "../src/app.ts";
 import { HARD_KILL_MS, type HookProcess, runHook } from "../src/hook.ts";
+import { toQuestionRequest } from "../src/question.ts";
 
 /** How long a cancelled hook gets to close its panel before it is killed outright. */
 const GRACE_MS = 2_000;
@@ -21,8 +22,10 @@ function fail(reason: string): never {
 }
 // Handlers before the spawn: a signal in between would end us with the default action and leave the panel open.
 let hook: HookProcess | undefined;
+let cancelReason: string | undefined;
 const cancel = (reason: string) => {
   if (!hook) fail(reason);
+  cancelReason ??= reason;
   hook.kill();
   setTimeout(() => {
     hook?.kill("SIGKILL");
@@ -33,22 +36,21 @@ for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.on(signal
 setTimeout(() => cancel(`timed out after ${HARD_KILL_MS / 1000} s`), HARD_KILL_MS).unref();
 
 const executable = locateApp(AGENTS_DIR) ?? fail("OpenSuperWhisper is not running");
-hook = runHook(executable, "question", {
-  hook_event_name: "PreToolUse",
-  tool_name: "AskUserQuestion",
-  tool_input: {
+const request = toQuestionRequest(
+  {
     questions: [
       {
+        id: "notice",
         question: text,
         header: "Needs you",
         options: [{ label: "Dismiss notice", description: "Answer, review or approve in the linked PR or terminal; this only closes the notice." }],
-        multiSelect: false,
       },
     ],
   },
-  session_id: id,
+  id,
   cwd,
-});
+) ?? fail("the notice can't be shown as a panel question");
+hook = runHook(executable, "question", request);
 const stdout = await hook.stdout;
-if (stdout === undefined) fail("agent-hook question failed or was killed");
+if (stdout === undefined) fail(cancelReason ?? "agent-hook question failed or was killed");
 process.exit(0);

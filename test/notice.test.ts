@@ -63,6 +63,27 @@ describe("osw-notice", () => {
     expect(result.stderr.toString()).toContain("osw-notice: agent-hook question failed");
   });
 
+  test("bad usage exits 2 without asking the app", () => {
+    const app = new FakeApp({ kind: "print", stdout: "" });
+    cleanups.push(() => app.cleanup());
+    const result = Bun.spawnSync(["bun", HELPER, "/work/repo", "id"], { env: { ...process.env, HOME: homeFor(app) }, stderr: "pipe" });
+    expect(result.exitCode).toBe(2);
+    expect(result.stderr.toString()).toContain("usage:");
+    expect(app.runs()).toEqual([]);
+  });
+
+  test("a cancelled notice reports why it ended", async () => {
+    const app = new FakeApp({ kind: "sleep" });
+    cleanups.push(() => app.cleanup());
+    const helper = Bun.spawn(["bun", HELPER, "/work/repo", "id", "x"], { env: { ...process.env, HOME: homeFor(app) }, stderr: "pipe" });
+    await waitFor(() => app.runs().length > 0, "the hook to start", 5000);
+
+    helper.kill("SIGTERM");
+
+    expect(await helper.exited).toBe(1);
+    expect(await new Response(helper.stderr).text()).toContain("osw-notice: cancelled by SIGTERM");
+  });
+
   test("cancelling it ends a hook that ignores SIGTERM too", async () => {
     const app = new FakeApp();
     cleanups.push(() => app.cleanup());
