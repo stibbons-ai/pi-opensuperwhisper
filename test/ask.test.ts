@@ -288,6 +288,7 @@ describe("guards fail open to the plain native ask", () => {
       "when two questions share their text once `\\r` runs are stripped",
       { params: { questions: [database, { ...languages, question: "Which\rdatabase?" }] } },
     ],
+    ["when the call is an HTML form", { params: { html: "<form></form>" } }],
     ["when the call is already cancelled", { signal: AbortSignal.abort() }],
   ];
   for (const [when, { platform, ctx, params = { questions: [database] }, prepare, signal = new AbortController().signal }] of cases) {

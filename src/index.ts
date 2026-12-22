@@ -156,6 +156,8 @@ export function createExtension(overrides: Partial<ExtensionOptions> = {}): (pi:
     /** Runs the native `ask`, plus the panel when a guard doesn't rule it out. */
     async function answerAsk(params: Record<string, unknown>, signal: AbortSignal | undefined, ctx: OmpToolContext) {
       if (!ctx.invokeTool) throw new Error("omp offers no native `ask` to delegate to");
+      // Newer omp sends an HTML form instead of `questions`; the panel can't show one.
+      if (!Array.isArray(params.questions)) return ctx.invokeTool(params);
       // The panel must show and answer the text native shows; native gets the call unchanged.
       const input = sanitizeAskInput(params as unknown as AskInput);
       const request =
